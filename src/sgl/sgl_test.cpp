@@ -95,6 +95,13 @@ void test_wkt_parsing() {
 	assert(!reader.try_parse(geom, "INVALID (1 2"));                                          // Invalid type
 	assert(!reader.try_parse(geom, "GEOMETRYCOLLECTION (POINT Z (1 2 3), POINT M (4 5 6))")); // Mixed ZM
 	assert(reader.try_parse(geom, "SRID=1234;POINT(1 2)"));                                   // SRID is ignored
+	assert(!reader.try_parse(geom, "POINT(1 2) x"));                                          // Trailing text
+	assert(!reader.try_parse(geom, "POINT(1 2))"));                                           // Trailing text
+	assert(reader.try_parse(geom, "POINT(1 2 3)") && geom.has_z() && !geom.has_m());          // Untagged Z
+	assert(reader.try_parse(geom, "GEOMETRYCOLLECTION(POINT M (1 2 3))") && geom.has_m());    // Tagged member
+	assert(!reader.try_parse(geom, "POINT"));                                                 // Truncated
+	assert(!reader.try_parse(geom, "POINT("));                                                // Truncated
+	assert(!reader.try_parse(geom, "POINT(1"));                                               // Truncated
 
 	// This is just for coverage
 	assert(geom.get_extra() == 0);
@@ -313,7 +320,7 @@ void test_euclidean_centroid() {
 	assert(centroid.x == 4 && centroid.y == 5 && centroid.z == 0.0 && centroid.m == 0.0);
 
 	const auto geometry_collection_polygon_wkt =
-	    "GEOMETRYCOLLECTION(POINT(1 2), LINESTRING(3 4, 5 6), POLYGON((1 1, 1 3, 3 3, 3 1, 1 1)));";
+	    "GEOMETRYCOLLECTION(POINT(1 2), LINESTRING(3 4, 5 6), POLYGON((1 1, 1 3, 3 3, 3 1, 1 1)))";
 	assert(reader.try_parse(geom, geometry_collection_polygon_wkt));
 	centroid = {0, 0, 0, 0};
 	assert(sgl::ops::get_centroid(geom, centroid));

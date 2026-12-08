@@ -768,6 +768,7 @@ private:
 	bool match_str(const char *str);
 	bool match_char(char c);
 	bool match_number(double &val);
+	void infer_dims(bool &has_z, bool &has_m) const;
 
 	allocator &alloc;
 	const char *buf;

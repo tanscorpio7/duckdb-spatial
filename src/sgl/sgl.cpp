@@ -3693,6 +3693,51 @@ bool wkt_reader::match_number(double &val) {
 	return true;
 }
 
+// For WKT without a Z/M tag, take the dimensions from the first tagged member (e.g. in a
+// GEOMETRYCOLLECTION) or else from the number of ordinates in the first vertex, like PostGIS.
+void wkt_reader::infer_dims(bool &has_z, bool &has_m) const {
+	auto ptr = pos;
+	while (ptr < end) {
+		if (std::isalpha(*ptr)) {
+			// A word: a type name, EMPTY or a tag. No type name ends in 'z' or 'm'.
+			const auto word_beg = ptr;
+			while (ptr < end && std::isalpha(*ptr)) {
+				ptr++;
+			}
+			const auto last = std::tolower(*(ptr - 1));
+			const auto prev = ptr - word_beg > 1 ? std::tolower(*(ptr - 2)) : 0;
+			if (last == 'm' && prev == 'z') {
+				has_z = true;
+				has_m = true;
+				return;
+			}
+			if (last == 'z' || last == 'm') {
+				has_z = last == 'z';
+				has_m = last == 'm';
+				return;
+			}
+		} else if (std::isdigit(*ptr) || *ptr == '-' || *ptr == '+' || *ptr == '.') {
+			// The first vertex: count its ordinates
+			uint32_t ordinates = 0;
+			while (ptr < end && *ptr != ',' && *ptr != ')') {
+				if (std::isspace(*ptr)) {
+					ptr++;
+					continue;
+				}
+				ordinates++;
+				while (ptr < end && !std::isspace(*ptr) && *ptr != ',' && *ptr != ')') {
+					ptr++;
+				}
+			}
+			has_z = ordinates >= 3;
+			has_m = ordinates >= 4;
+			return;
+		} else {
+			ptr++;
+		}
+	}
+}
+
 bool wkt_reader::try_parse(geometry &out, const char *buf_arg, const char *end_arg) {
 
 	// Setup state
@@ -3754,11 +3799,21 @@ bool wkt_reader::try_parse(geometry &out, const char *buf_arg, const char *end_a
 		}
 
 		// Match Z and M
-		if (match_char('z')) {
-			geom->set_z(true);
-		}
-		if (match_char('m')) {
-			geom->set_m(true);
+		const auto tag_z = match_char('z');
+		const auto tag_m = match_char('m');
+		if (tag_z || tag_m) {
+			geom->set_z(tag_z);
+			geom->set_m(tag_m);
+		} else if (geom == root) {
+			bool has_z = false;
+			bool has_m = false;
+			infer_dims(has_z, has_m);
+			geom->set_z(has_z);
+			geom->set_m(has_m);
+		} else {
+			// Untagged members take the dimensions of the collection
+			geom->set_z(root->has_z());
+			geom->set_m(root->has_m());
 		}
 
 		// TODO: make this check configurable
@@ -3933,7 +3988,10 @@ bool wkt_reader::try_parse(geometry &out, const char *buf_arg, const char *end_a
 		while (true) {
 			const auto parent = geom->get_parent();
 			if (!parent) {
-				// Done!
+				if (pos != end) {
+					error = "Unexpected text after the end of the geometry";
+					return false;
+				}
 				return true;
 			}
 
