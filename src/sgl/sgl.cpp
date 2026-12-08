@@ -3695,7 +3695,10 @@ bool wkt_reader::match_number(double &val) {
 
 // For WKT without a Z/M tag, take the dimensions from the first tagged member (e.g. in a
 // GEOMETRYCOLLECTION) or else from the number of ordinates in the first vertex, like PostGIS.
-void wkt_reader::infer_dims(bool &has_z, bool &has_m) const {
+// Returns false if an EMPTY comes first, which leaves the dimensions unknown.
+bool wkt_reader::infer_dims(bool &has_z, bool &has_m) const {
+	has_z = false;
+	has_m = false;
 	auto ptr = pos;
 	while (ptr < end) {
 		if (std::isalpha(*ptr)) {
@@ -3704,17 +3707,22 @@ void wkt_reader::infer_dims(bool &has_z, bool &has_m) const {
 			while (ptr < end && std::isalpha(*ptr)) {
 				ptr++;
 			}
+			const auto word_len = ptr - word_beg;
 			const auto last = std::tolower(*(ptr - 1));
-			const auto prev = ptr - word_beg > 1 ? std::tolower(*(ptr - 2)) : 0;
+			const auto prev = word_len > 1 ? std::tolower(*(ptr - 2)) : 0;
 			if (last == 'm' && prev == 'z') {
 				has_z = true;
 				has_m = true;
-				return;
+				return true;
 			}
 			if (last == 'z' || last == 'm') {
 				has_z = last == 'z';
 				has_m = last == 'm';
-				return;
+				return true;
+			}
+			if (word_len == 5 && std::tolower(word_beg[0]) == 'e' && std::tolower(word_beg[1]) == 'm' &&
+			    std::tolower(word_beg[2]) == 'p' && std::tolower(word_beg[3]) == 't' && last == 'y') {
+				return false;
 			}
 		} else if (std::isdigit(*ptr) || *ptr == '-' || *ptr == '+' || *ptr == '.') {
 			// The first vertex: count its ordinates
@@ -3731,11 +3739,12 @@ void wkt_reader::infer_dims(bool &has_z, bool &has_m) const {
 			}
 			has_z = ordinates >= 3;
 			has_m = ordinates >= 4;
-			return;
+			return true;
 		} else {
 			ptr++;
 		}
 	}
+	return false;
 }
 
 bool wkt_reader::try_parse(geometry &out, const char *buf_arg, const char *end_arg) {
@@ -3752,6 +3761,8 @@ bool wkt_reader::try_parse(geometry &out, const char *buf_arg, const char *end_a
 
 	geometry *root = &out;
 	geometry *geom = root;
+	// Whether the root has a Z/M tag. Without one, an EMPTY member is 2D, as in PostGIS.
+	bool root_tagged = true;
 
 	// Reset the geometry
 	geom->reset();
@@ -3759,6 +3770,8 @@ bool wkt_reader::try_parse(geometry &out, const char *buf_arg, const char *end_a
 	// clang-format off
 #define expect_char(C) do { if(!match_char(C)) { error = "Expected character: '" #C "'"; return false; } } while(0)
 #define expect_number(RESULT) do { if(!match_number(RESULT)) { error = "Expected number"; return false; } } while(0)
+	// An untagged EMPTY member is 2D, so it cannot sit in an untagged Z/M multi geometry
+#define expect_empty_member_dims() do { if(!root_tagged && (root->has_z() || root->has_m())) { error = "Mixed Z and M values are not supported"; return false; } } while(0)
 	// clang-format on
 
 	// Skip whitespace
@@ -3804,16 +3817,19 @@ bool wkt_reader::try_parse(geometry &out, const char *buf_arg, const char *end_a
 		if (tag_z || tag_m) {
 			geom->set_z(tag_z);
 			geom->set_m(tag_m);
-		} else if (geom == root) {
+		} else {
 			bool has_z = false;
 			bool has_m = false;
-			infer_dims(has_z, has_m);
+			if (geom == root) {
+				infer_dims(has_z, has_m);
+				root_tagged = false;
+			} else if (!infer_dims(has_z, has_m) && root_tagged) {
+				// An untagged EMPTY member takes the dimensions of a tagged collection
+				has_z = root->has_z();
+				has_m = root->has_m();
+			}
 			geom->set_z(has_z);
 			geom->set_m(has_m);
-		} else {
-			// Untagged members take the dimensions of the collection
-			geom->set_z(root->has_z());
-			geom->set_m(root->has_m());
 		}
 
 		// TODO: make this check configurable
@@ -3891,7 +3907,9 @@ bool wkt_reader::try_parse(geometry &out, const char *buf_arg, const char *end_a
 					}
 					auto point = static_cast<geometry *>(alloc.alloc(sizeof(geometry)));
 					new (point) geometry(geometry_type::POINT, geom->has_z(), geom->has_m());
-					if (!match_str("EMPTY")) {
+					if (match_str("EMPTY")) {
+						expect_empty_member_dims();
+					} else {
 						// TODO: Do we need to have optional parens to accept EMPTY?
 
 						vertex_buffer verts(alloc, vertex_stride);
@@ -3914,7 +3932,9 @@ bool wkt_reader::try_parse(geometry &out, const char *buf_arg, const char *end_a
 				do {
 					auto line = static_cast<geometry *>(alloc.alloc(sizeof(geometry)));
 					new (line) geometry(geometry_type::LINESTRING, geom->has_z(), geom->has_m());
-					if (!match_str("EMPTY")) {
+					if (match_str("EMPTY")) {
+						expect_empty_member_dims();
+					} else {
 						expect_char('(');
 
 						vertex_buffer verts(alloc, vertex_stride);
@@ -3939,7 +3959,9 @@ bool wkt_reader::try_parse(geometry &out, const char *buf_arg, const char *end_a
 				do {
 					auto poly = static_cast<geometry *>(alloc.alloc(sizeof(geometry)));
 					new (poly) geometry(geometry_type::POLYGON, geom->has_z(), geom->has_m());
-					if (!match_str("EMPTY")) {
+					if (match_str("EMPTY")) {
+						expect_empty_member_dims();
+					} else {
 						expect_char('(');
 						do {
 							auto ring = static_cast<geometry *>(alloc.alloc(sizeof(geometry)));
@@ -4017,6 +4039,7 @@ bool wkt_reader::try_parse(geometry &out, const char *buf_arg, const char *end_a
 
 #undef expect_char
 #undef expect_number
+#undef expect_empty_member_dims
 }
 
 const char *wkt_reader::get_error_message() const {

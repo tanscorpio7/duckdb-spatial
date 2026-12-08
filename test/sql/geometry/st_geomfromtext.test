@@ -41,6 +41,11 @@ SELECT ST_GeomFromText('POINT (1 2))');
 Unexpected text after the end of the geometry
 
 statement error
+SELECT ST_GeomFromText('POINT (1 2);');
+----
+Unexpected text after the end of the geometry
+
+statement error
 SELECT ST_GeomFromText('GEOMETRYCOLLECTION (POINT (1 2)) POINT (3 4)');
 ----
 Unexpected text after the end of the geometry
@@ -50,7 +55,7 @@ SELECT ST_AsText(ST_GeomFromText('  POINT (1 2)  '));
 ----
 POINT (1 2)
 
-# Without a Z/M tag, the first vertex sets the dimensions
+# Without a Z/M tag, the number of ordinates sets the dimensions
 query I
 SELECT ST_AsText(ST_GeomFromText('POINT (1 2 3)'));
 ----
@@ -72,40 +77,35 @@ SELECT ST_AsText(ST_GeomFromText('POLYGON ((0 0 1, 1 0 1, 1 1 1, 0 0 1))'));
 POLYGON Z ((0 0 1, 1 0 1, 1 1 1, 0 0 1))
 
 query I
-SELECT ST_AsText(ST_GeomFromText('MULTIPOINT ((1 2 3), (4 5 6))'));
+SELECT ST_AsText(ST_GeomFromText('MULTIPOINT (1 2 3, 4 5 6)'));
 ----
 MULTIPOINT Z (1 2 3, 4 5 6)
 
 query I
-SELECT ST_AsText(ST_GeomFromText('MULTIPOLYGON (EMPTY, ((0 0 -1e2, 1 0 1, 1 1 1, 0 0 1)))'));
+SELECT ST_AsText(ST_GeomFromText('LINESTRING (1 2, 3 4)'));
 ----
-MULTIPOLYGON Z (EMPTY, ((0 0 -100, 1 0 1, 1 1 1, 0 0 1)))
-
-query I
-SELECT ST_AsText(ST_GeomFromText('GEOMETRYCOLLECTION (POINT EMPTY, POINT (1 2 3))'));
-----
-GEOMETRYCOLLECTION Z (POINT Z EMPTY, POINT Z (1 2 3))
-
-query I
-SELECT ST_AsText(ST_GeomFromText('POINT (1 2)'));
-----
-POINT (1 2)
+LINESTRING (1 2, 3 4)
 
 statement error
 SELECT ST_GeomFromText('LINESTRING (1 2 3, 4 5)');
 ----
 Expected number
 
-# Without a tag on the collection, its first tagged member sets the dimensions
+# Members of an untagged collection must agree, and take the dimensions of their tag or ordinates
 query I
 SELECT ST_AsText(ST_GeomFromText('GEOMETRYCOLLECTION (POINT Z (1 2 3))'));
 ----
 GEOMETRYCOLLECTION Z (POINT Z (1 2 3))
 
 query I
-SELECT ST_AsText(ST_GeomFromText('GEOMETRYCOLLECTION (POINT M (1 2 3), LINESTRING (1 2 3, 4 5 6))'));
+SELECT ST_AsText(ST_GeomFromText('GEOMETRYCOLLECTION (POINT (1 2 3), POINT Z (4 5 6))'));
 ----
-GEOMETRYCOLLECTION M (POINT M (1 2 3), LINESTRING M (1 2 3, 4 5 6))
+GEOMETRYCOLLECTION Z (POINT Z (1 2 3), POINT Z (4 5 6))
+
+query I
+SELECT ST_AsText(ST_GeomFromText('GEOMETRYCOLLECTION (POINT Z EMPTY, POINT (1 2 3))'));
+----
+GEOMETRYCOLLECTION Z (POINT Z EMPTY, POINT Z (1 2 3))
 
 query I
 SELECT ST_AsText(ST_GeomFromText('GEOMETRYCOLLECTION (GEOMETRYCOLLECTION (POINTZM (1 2 3 4)))'));
@@ -118,6 +118,52 @@ SELECT ST_GeomFromText('GEOMETRYCOLLECTION (POINT (1 2), POINT Z (1 2 3))');
 Mixed Z and M values are not supported
 
 statement error
-SELECT ST_GeomFromText('GEOMETRYCOLLECTION (POINT Z (1 2 3), POINT M (4 5 6))');
+SELECT ST_GeomFromText('GEOMETRYCOLLECTION (POINT M (1 2 3), LINESTRING (1 2 3, 4 5 6))');
+----
+Mixed Z and M values are not supported
+
+# An untagged EMPTY is 2D, unless the collection has a tag
+statement error
+SELECT ST_GeomFromText('GEOMETRYCOLLECTION (POINT EMPTY, POINT (1 2 3))');
+----
+Mixed Z and M values are not supported
+
+statement error
+SELECT ST_GeomFromText('GEOMETRYCOLLECTION (POINT (1 2 3), POINT EMPTY)');
+----
+Mixed Z and M values are not supported
+
+statement error
+SELECT ST_GeomFromText('MULTIPOINT ((1 2 3), EMPTY)');
+----
+Mixed Z and M values are not supported
+
+statement error
+SELECT ST_GeomFromText('MULTIPOLYGON (((0 0 1, 1 0 1, 1 1 1, 0 0 1)), EMPTY)');
+----
+Mixed Z and M values are not supported
+
+statement error
+SELECT ST_GeomFromText('MULTIPOINT (EMPTY, (1 2 3))');
+----
+Expected character
+
+query I
+SELECT ST_AsText(ST_GeomFromText('GEOMETRYCOLLECTION Z (POINT EMPTY, POINT (1 2 3))'));
+----
+GEOMETRYCOLLECTION Z (POINT Z EMPTY, POINT Z (1 2 3))
+
+query I
+SELECT ST_AsText(ST_GeomFromText('GEOMETRYCOLLECTION Z (GEOMETRYCOLLECTION (POINT EMPTY))'));
+----
+GEOMETRYCOLLECTION Z (GEOMETRYCOLLECTION Z (POINT Z EMPTY))
+
+query I
+SELECT ST_AsText(ST_GeomFromText('MULTIPOINT Z (EMPTY, (1 2 3))'));
+----
+MULTIPOINT Z (EMPTY, 1 2 3)
+
+statement error
+SELECT ST_GeomFromText('GEOMETRYCOLLECTION M (POINT (1 2 3))');
 ----
 Mixed Z and M values are not supported
