@@ -2621,12 +2621,24 @@ void affine_transform(allocator &allocator, geometry &geom, const affine_matrix 
 		const auto old_vertex_array = part.get_vertex_array();
 		const auto new_vertex_array = static_cast<uint8_t *>(allocator.alloc(vertex_count * vertex_width));
 
-		vertex_xyzm vertex = {0, 0, 1, 1};
-		for (uint32_t i = 0; i < vertex_count; i++) {
-			memcpy(&vertex, old_vertex_array + i * vertex_width, vertex_width);
+		// XYM vertices store M in the third slot, where vertex_xyzm keeps Z
+		const auto m_in_z_slot = part.has_m() && !part.has_z();
 
-			// Apply affine transformation
+		for (uint32_t i = 0; i < vertex_count; i++) {
+			// Missing Z is 0, as in PostGIS
+			vertex_xyzm vertex = {0, 0, 0, 0};
+			memcpy(&vertex, old_vertex_array + i * vertex_width, vertex_width);
+			if (m_in_z_slot) {
+				vertex.m = vertex.z;
+				vertex.z = 0;
+			}
+
+			// Apply affine transformation, M is left unchanged
 			auto new_vertex = matrix.apply_xyz(vertex);
+			new_vertex.m = vertex.m;
+			if (m_in_z_slot) {
+				new_vertex.z = vertex.m;
+			}
 
 			memcpy(new_vertex_array + i * vertex_width, &new_vertex, vertex_width);
 		}
